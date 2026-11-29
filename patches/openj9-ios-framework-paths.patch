@@ -1,0 +1,89 @@
+Why: libjvm finds java.home and preloads omrsig, j9vm29, j9thr29, j9prt29 and java from its own
+directory. On iOS libjvm is jvm.framework, so report <java.home>/lib/default as its directory
+(java.home: $MOONBITE_JAVA_HOME, else <App>.app/jre) and map the dlopen() paths to frameworks with
+omrmbframework.h (patch omr-ios-framework-paths). macOS is unchanged.
+
+--- a/runtime/j9vm/jvm.c
++++ b/runtime/j9vm/jvm.c
+@@ -48,6 +48,7 @@
+ #include "fltconst.h"
+ #include "j9comp.h"
+ #include "omrthread.h"
++#include "omrmbframework.h" /* MB: iOS framework paths */
+ #include "j9cp.h"
+ #include "j2sever.h"
+ #include "j2senls.h"
+@@ -1024,6 +1025,20 @@
+ 		abort();
+ 	}
+ 
++	/* MB --> on iOS libjvm is <Frameworks>/jvm.framework/jvm: report <java.home>/lib/default,
++	 * where it would normally be, so java.home and the library paths come out as usual. */
++#if defined(OMR_MB_IOS_FRAMEWORKS)
++	{
++		char mbFrameworks[PATH_MAX];
++		char mbJavaHome[PATH_MAX];
++		if (omr_mb_frameworks_dir(mbFrameworks, sizeof(mbFrameworks)) && omr_mb_java_home(mbJavaHome, sizeof(mbJavaHome))) {
++			result = jvmBufferCat(NULL, mbJavaHome);
++			result = jvmBufferCat(result, "/lib/default");
++			return result;
++		}
++	}
++#endif /* defined(OMR_MB_IOS_FRAMEWORKS) */
++	/* MB <-- */
+ 	result = jvmBufferCat(NULL, libraryInfo.dli_fname);
+ 	/* remove libjvm.so */
+ 	truncatePath(jvmBufferData(result));
+@@ -1242,6 +1257,16 @@
+ 	} else {
+ 		jvmInSubdir = FALSE;
+ 	}
++	/* MB --> on iOS the VM library is a framework */
++#if defined(OMR_MB_IOS_FRAMEWORKS)
++	{
++		char mbPath[PATH_MAX];
++		if (!jvmInSubdir && omr_mb_framework_path(jvmBufferData(jvmDLLNameBuffer), mbPath, sizeof(mbPath))) {
++			jvmInSubdir = TRUE;
++		}
++	}
++#endif /* defined(OMR_MB_IOS_FRAMEWORKS) */
++	/* MB <-- */
+ 
+ 	DBG_MSG(("jvmInSubdir: %d\n", jvmInSubdir));
+ 
+@@ -2738,6 +2763,17 @@
+ #ifdef AIXPPC
+ 	loadAndInit(jvmBufferData(buffer), L_RTLD_LOCAL, NULL);
+ #endif
++	/* MB --> on iOS, lib<name>.dylib lives in <name>.framework */
++#if defined(OMR_MB_IOS_FRAMEWORKS)
++	{
++		char mbPath[PATH_MAX];
++		if (omr_mb_framework_path(jvmBufferData(buffer), mbPath, sizeof(mbPath))) {
++			free(buffer);
++			buffer = jvmBufferCat(NULL, mbPath);
++		}
++	}
++#endif /* defined(OMR_MB_IOS_FRAMEWORKS) */
++	/* MB <-- */
+ 	handle = (void *)dlopen(jvmBufferData(buffer), RTLD_NOW);
+ #ifdef AIXPPC
+ 	if (handle == NULL) {
+@@ -3794,6 +3830,17 @@
+ 	 * */
+ 	loadAndInit((char *)libName, L_RTLD_LOCAL, NULL);
+ #endif /* defined(AIXPPC) */
++	/* MB --> on iOS, lib<name>.dylib lives in <name>.framework */
++#if defined(OMR_MB_IOS_FRAMEWORKS)
++	{
++		char mbPath[PATH_MAX];
++		if (omr_mb_framework_path(libName, mbPath, sizeof(mbPath))) {
++			dllHandle = dlopen(mbPath, RTLD_LAZY);
++		}
++	}
++	if (NULL == dllHandle)
++#endif /* defined(OMR_MB_IOS_FRAMEWORKS) */
++	/* MB <-- */
+ 	dllHandle = dlopen((char *)libName, RTLD_LAZY);
+ 	if (NULL != dllHandle) {
+ 		Trc_SC_LoadSystemLibrary_Exit(dllHandle);

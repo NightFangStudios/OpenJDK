@@ -1,0 +1,52 @@
+Why: on iOS (detected by an iPhone SDK as sysroot), skip libjli (the launcher library; it needs
+Cocoa, and the app starts the VM with JNI_CreateJavaVM) and libosxsecurity (KeychainStore; needs
+AppKit), and link libnet with CFNetwork. macOS builds are unchanged.
+
+--- a/make/modules/java.base/lib/CoreLibraries.gmk
++++ b/make/modules/java.base/lib/CoreLibraries.gmk
+@@ -225,6 +225,12 @@
+       )
+ endif
+ 
++# MB --> iOS builds configure as macOS with an iOS SDK as sysroot.
++MB_IOS ?= $(if $(findstring /iPhone,$(SYSROOT)),true,false)
++# MB <--
++# MB --> no launcher library on iOS (the app starts the VM through JNI_CreateJavaVM)
++ifneq ($(MB_IOS), true)
++# MB <--
+ $(eval $(call SetupJdkLibrary, BUILD_LIBJLI, \
+     NAME := jli, \
+     OUTPUT_DIR := $(INSTALL_LIBRARIES_HERE), \
+@@ -244,6 +250,7 @@
+ ))
+ 
+ TARGETS += $(BUILD_LIBJLI)
++endif # MB
+ 
+ LIBJLI_SRC_DIRS := $(call FindSrcDirsForComponent, java.base, libjli)
+ 
+--- a/make/modules/java.base/Lib.gmk
++++ b/make/modules/java.base/Lib.gmk
+@@ -62,8 +62,10 @@
+     LIBS_aix := $(LIBDL),\
+     LIBS_windows := ws2_32.lib jvm.lib secur32.lib iphlpapi.lib winhttp.lib \
+         delayimp.lib $(WIN_JAVA_LIB) advapi32.lib, \
+-    LIBS_macosx := -framework CoreFoundation -framework CoreServices, \
++    LIBS_macosx := -framework CoreFoundation -framework CoreServices \
++        $(if $(filter true,$(MB_IOS)),-framework CFNetwork), \
+ ))
++# MB: MB_IOS is set in lib/CoreLibraries.gmk.
+ 
+ $(BUILD_LIBNET): $(BUILD_LIBJAVA)
+ 
+@@ -120,7 +122,9 @@
+ ################################################################################
+ # Create the macosx security library
+ 
+-ifeq ($(call isTargetOs, macosx), true)
++# MB --> no KeychainStore library on iOS (it needs AppKit)
++ifeq ($(call isTargetOs, macosx)+$(MB_IOS), true+false)
++# MB <--
+ 
+     $(eval $(call SetupJdkLibrary, BUILD_LIBOSXSECURITY, \
+         NAME := osxsecurity, \

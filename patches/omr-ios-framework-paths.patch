@@ -1,0 +1,152 @@
+Why: iOS apps may only dlopen() signed frameworks in the app bundle, so every shared library
+ships as <App>.app/Frameworks/<name>.framework/<name> (docs/architecture.md, "Moonbite Runtime"). This adds
+omrmbframework.h (path mapping, used only on iOS) and maps lib<name>.dylib paths to the framework
+in omrsl_open_shared_library(), which loads the VM components and, through JVM_LoadLibrary, the
+JDK libraries. macOS is unchanged.
+
+--- /dev/null
++++ b/include_core/omrmbframework.h
+@@ -0,0 +1,114 @@
++/*******************************************************************************
++ * Moonbite: map shared library paths to iOS framework paths.
++ *
++ * On iOS, apps may only dlopen() signed frameworks inside the app bundle, so every
++ * OpenJ9 and JDK shared library is shipped as <App>.app/Frameworks/<name>.framework/<name>
++ * instead of <java.home>/lib[/default]/lib<name>.dylib. The VM still computes the usual
++ * java.home paths; the dlopen() call sites pass them through omr_mb_framework_path(), which
++ * maps ".../lib<name>.dylib" to the framework binary when this code itself runs from a
++ * framework and that framework exists.
++ *
++ * The Frameworks directory is the parent of the framework that contains the caller (found
++ * with dladdr()). java.home defaults to <App>.app/jre and can be set with the environment
++ * variable MOONBITE_JAVA_HOME. Not used outside iOS.
++ *
++ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
++ *******************************************************************************/
++#ifndef omrmbframework_h
++#define omrmbframework_h
++
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif /* defined(__APPLE__) */
++
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++#define OMR_MB_IOS_FRAMEWORKS 1
++
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++/* Writes the Frameworks directory that contains the framework holding this code into out.
++ * Returns 1 on success, 0 if this code isn't in a framework. */
++static __attribute__((unused)) int
++omr_mb_frameworks_dir(char *out, size_t outLen)
++{
++	Dl_info info;
++	const char *fw = NULL;
++	size_t len = 0;
++	if ((0 == dladdr((const void *)&omr_mb_frameworks_dir, &info)) || (NULL == info.dli_fname)) {
++		return 0;
++	}
++	/* .../Frameworks/<name>.framework/<name> */
++	fw = strstr(info.dli_fname, ".framework/");
++	if (NULL == fw) {
++		return 0;
++	}
++	while ((fw > info.dli_fname) && ('/' != fw[-1])) {
++		fw -= 1;
++	}
++	len = (size_t)(fw - info.dli_fname); /* includes the trailing '/' */
++	if ((len < 2) || (len >= outLen)) {
++		return 0;
++	}
++	memcpy(out, info.dli_fname, len - 1);
++	out[len - 1] = '\0';
++	return 1;
++}
++
++/* java.home on iOS: $MOONBITE_JAVA_HOME, else the "jre" directory next to Frameworks. */
++static __attribute__((unused)) int
++omr_mb_java_home(char *out, size_t outLen)
++{
++	const char *env = getenv("MOONBITE_JAVA_HOME");
++	char dir[PATH_MAX];
++	char *slash = NULL;
++	if ((NULL != env) && ('\0' != env[0])) {
++		return (size_t)snprintf(out, outLen, "%s", env) < outLen;
++	}
++	if (!omr_mb_frameworks_dir(dir, sizeof(dir))) {
++		return 0;
++	}
++	slash = strrchr(dir, '/');
++	if (NULL == slash) {
++		return 0;
++	}
++	*slash = '\0';
++	return (size_t)snprintf(out, outLen, "%s/jre", dir) < outLen;
++}
++
++/* If path names lib<name>.dylib (with or without a directory) and the framework
++ * <Frameworks>/<name>.framework/<name> exists, writes its path into out and returns 1.
++ * Otherwise returns 0 and the caller uses path unchanged. */
++static __attribute__((unused)) int
++omr_mb_framework_path(const char *path, char *out, size_t outLen)
++{
++	const char *base = NULL;
++	size_t baseLen = 0;
++	char dir[PATH_MAX];
++	int n = 0;
++	if (NULL == path) {
++		return 0;
++	}
++	base = strrchr(path, '/');
++	base = (NULL == base) ? path : (base + 1);
++	baseLen = strlen(base);
++	if ((baseLen <= 9) || (0 != strncmp(base, "lib", 3)) || (0 != strcmp(base + baseLen - 6, ".dylib"))) {
++		return 0;
++	}
++	if (!omr_mb_frameworks_dir(dir, sizeof(dir))) {
++		return 0;
++	}
++	n = snprintf(out, outLen, "%s/%.*s.framework/%.*s", dir, (int)(baseLen - 9), base + 3, (int)(baseLen - 9), base + 3);
++	if ((n < 0) || ((size_t)n >= outLen)) {
++		return 0;
++	}
++	return 0 == access(out, F_OK);
++}
++
++#endif /* defined(__APPLE__) && TARGET_OS_IPHONE */
++
++#endif /* omrmbframework_h */
+--- a/port/unix/omrsl.c
++++ b/port/unix/omrsl.c
+@@ -45,6 +45,7 @@
+ #include <errno.h>
+ #include <limits.h>
+ #include <dlfcn.h>
++#include "omrmbframework.h" /* MB: iOS framework paths */
+ #include "ut_omrport.h"
+ 
+ /* Length of string buffers. */
+@@ -163,6 +164,18 @@
+ 
+ 	Trc_PRT_sl_open_shared_library_Event1(openName);
+ 
++	/* MB --> on iOS, lib<name>.dylib lives in <name>.framework */
++#if defined(OMR_MB_IOS_FRAMEWORKS)
++	{
++		char mbPath[PATH_MAX];
++		if (!openExec && omr_mb_framework_path(openName, mbPath, sizeof(mbPath)) && (strlen(mbPath) <= MAX_STRING_LENGTH)) {
++			strcpy(mangledName, mbPath);
++			openName = mangledName;
++		}
++	}
++#endif /* defined(OMR_MB_IOS_FRAMEWORKS) */
++	/* MB <-- */
++
+ 	if (openNoLoad) {
+ 		/* One of RTLD_LAZY and RTLD_NOW must be included in the flag. */
+ 		handle = dlopen(openExec ? NULL : openName, RTLD_NOLOAD | lazyOrNow);

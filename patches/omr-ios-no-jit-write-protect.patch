@@ -1,0 +1,32 @@
+Why: pthread_jit_write_protect_np() (MAP_JIT write protection on Apple silicon) is unavailable on
+iOS, where there is no JIT memory at all. Make omrthread_jit_write_protect_{enable,disable}() no-ops
+on iOS. macOS is unchanged.
+
+--- a/include_core/thread_api.h
++++ b/include_core/thread_api.h
+@@ -39,7 +39,15 @@
+ #include "omrthread.h"
+ #include "omrcomp.h"
+ 
+-#if defined(OSX) && defined(AARCH64)
++/* MB --> iOS has no MAP_JIT memory and no pthread_jit_write_protect_np(). */
++#if defined(OSX)
++#include <TargetConditionals.h>
++#endif /* defined(OSX) */
++#if defined(OSX) && defined(AARCH64) && !TARGET_OS_IPHONE
++#define OMR_MB_JIT_WRITE_PROTECT
++#endif
++/* MB <-- */
++#if defined(OMR_MB_JIT_WRITE_PROTECT) /* MB: was defined(OSX) && defined(AARCH64) */
+ #include <pthread.h> /* for pthread_jit_write_protect_np() */
+ #endif /* defined(OSX) && defined(AARCH64) */
+ 
+@@ -1473,7 +1481,7 @@
+  *
+  * Currently only meaningful on macOS using Aarch64 processors.
+  */
+-#if defined(OSX) && defined(AARCH64)
++#if defined(OMR_MB_JIT_WRITE_PROTECT) /* MB: was defined(OSX) && defined(AARCH64) */
+ #define omrthread_jit_write_protect_disable() pthread_jit_write_protect_np(0)
+ #define omrthread_jit_write_protect_enable()  pthread_jit_write_protect_np(1)
+ #else /* defined(OSX) && defined(AARCH64) */

@@ -1,0 +1,37 @@
+Why: iOS has no <libproc.h>. On iOS, proc_pidinfo/proc_listpids/proc_pidpath are replaced by
+stand-ins that fail with ENOTSUP, so the open-file count, process list and process name report
+"unavailable". macOS is unchanged.
+
+--- a/port/unix/omrsysinfo.c
++++ b/port/unix/omrsysinfo.c
+@@ -36,7 +36,30 @@
+ #endif
+ #elif defined(OSX)
+ #define _XOPEN_SOURCE
++/* MB --> */
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++/* iOS has no <libproc.h> (and no process list or proc_pidinfo for apps). The callers below
++ * see these stand-ins fail with ENOTSUP and report the information as unavailable. */
++#include <errno.h>
++#include <stdint.h>
++#define PROC_ALL_PIDS 1
++#define PROC_PIDLISTFDS 1
++#define PROX_FDTYPE_VNODE 1
++#define PROC_PIDPATHINFO_MAXSIZE 4096
++struct proc_fdinfo {
++	int32_t proc_fd;
++	uint32_t proc_fdtype;
++};
++#define PROC_PIDLISTFD_SIZE (sizeof(struct proc_fdinfo))
++static int mb_proc_unsupported(void) { errno = ENOTSUP; return -1; }
++#define proc_pidinfo(pid, flavor, arg, buffer, size) mb_proc_unsupported()
++#define proc_listpids(type, typeinfo, buffer, size) mb_proc_unsupported()
++#define proc_pidpath(pid, buffer, size) mb_proc_unsupported()
++#else /* TARGET_OS_IPHONE */
+ #include <libproc.h>
++#endif /* TARGET_OS_IPHONE */
++/* MB <-- */
+ #include <mach/mach.h>
+ #include <mach/processor_info.h>
+ #include <mach/mach_host.h>

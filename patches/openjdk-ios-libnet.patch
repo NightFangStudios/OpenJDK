@@ -1,0 +1,33 @@
+Why: on iOS, <CoreServices/CoreServices.h> does not include CFNetwork, which DefaultProxySelector
+uses, and <net/if_arp.h> does not exist (NetworkInterface.c needs nothing from it on BSD). Include
+CFNetwork explicitly and link it. macOS is unchanged.
+
+--- a/src/java.base/macosx/native/libnet/DefaultProxySelector.c
++++ b/src/java.base/macosx/native/libnet/DefaultProxySelector.c
+@@ -27,6 +27,12 @@
+ #include <string.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <CoreServices/CoreServices.h>
++// MB --> on iOS, CoreServices doesn't bring in CFNetwork
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#include <CFNetwork/CFNetwork.h>
++#endif
++// MB <--
+ 
+ #include "jni.h"
+ #include "jni_util.h"
+--- a/src/java.base/unix/native/libnet/NetworkInterface.c
++++ b/src/java.base/unix/native/libnet/NetworkInterface.c
+@@ -25,7 +25,11 @@
+ #include <arpa/inet.h>
+ #include <errno.h>
+ #include <net/if.h>
++// MB --> not in the iOS SDK, and nothing in this file needs it on BSD
++#if !defined(__APPLE__)
+ #include <net/if_arp.h>
++#endif
++// MB <--
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>

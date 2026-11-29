@@ -1,0 +1,17 @@
+Why: OpenJ9 has no switch to leave out the JIT (libj9jit29). iOS forbids JIT, so the iOS builds
+set OMR_COMPILER=OFF and this gates the compiler directory on it. Builds with OMR_COMPILER=ON
+(the default, and the macOS build) are unchanged.
+
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -585,7 +585,9 @@
+ if(J9VM_MODULE_THREAD)
+ 	add_subdirectory(thread)
+ endif()
+-if(J9VM_INTERP_NATIVE_SUPPORT AND NOT OMR_ARCH_RISCV)
++# MB --> build the JIT only when the OMR compiler is on (off for the interpreter-only iOS builds)
++if(J9VM_INTERP_NATIVE_SUPPORT AND OMR_COMPILER AND NOT OMR_ARCH_RISCV)
++# MB <--
+ 	add_subdirectory(compiler)
+ endif()
+ if(J9VM_MODULE_UTIL)

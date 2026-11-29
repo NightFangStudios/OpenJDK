@@ -1,0 +1,27 @@
+Why: the iOS device SDK has no ___clear_cache (used by __builtin___clear_cache), so linking
+libj9prt fails. On Apple platforms flush with sys_icache_invalidate() from <libkern/OSCacheControl.h>,
+which exists on macOS and iOS. (Only the JIT flushes code; this is a link fix.)
+
+--- a/port/unix/omrcpu.c
++++ b/port/unix/omrcpu.c
+@@ -43,6 +43,7 @@
+ #if defined(OSX)
+ #include <sys/types.h>
+ #include <sys/sysctl.h>
++#include <libkern/OSCacheControl.h> /* MB: sys_icache_invalidate() */
+ #endif
+ 
+ /**
+@@ -126,7 +127,11 @@
+ 	__asm__("isync");
+ 
+ #elif defined(AARCH64) || defined(ARM) /* defined(LINUXPPC) || defined(PPC) || defined(RS6000) */
+-#if defined(__GNUC__)
++/* MB --> the iOS device SDK has no ___clear_cache; Apple's documented call works on macOS and iOS. */
++#if defined(OSX)
++	sys_icache_invalidate(memoryPointer, byteAmount);
++#elif defined(__GNUC__)
++/* MB <-- */
+ 	// GCC built-in function
+ 	__builtin___clear_cache(memoryPointer, (void *)((unsigned char *)memoryPointer + byteAmount));
+ #else /* defined(__GNUC__) */

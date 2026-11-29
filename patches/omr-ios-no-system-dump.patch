@@ -1,0 +1,47 @@
+Why: the macOS system dump forks a child that reads the parent with mach_vm_*. iOS has no fork
+for apps and no <mach/mach_vm.h>, so on iOS omrdump_create() reports that system dumps are not
+supported (Moonbite runs with -Xdump:system:none anyway). macOS is unchanged.
+
+--- a/port/osx/omrosdump.c
++++ b/port/osx/omrosdump.c
+@@ -26,6 +26,16 @@
+  * @brief User space system dump for OSX
+  */
+ 
++/* MB --> */
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++/* iOS: no fork and no mach_vm; system dumps are not supported (see omrdump_create below). */
++#include <limits.h>
++#include <string.h>
++#include "omrport.h"
++#include "omrportpriv.h"
++#else /* TARGET_OS_IPHONE */
++/* MB <-- */
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <mach/mach.h>
+@@ -697,9 +707,23 @@
+ 		if ((NULL != lastSep) && (0 == access(corefile_name, F_OK))) {
+ 			return 0;
+ 		}
++	}
++	return 1;
++}
++
++/* MB --> */
++#endif /* TARGET_OS_IPHONE */
++#if TARGET_OS_IPHONE
++uintptr_t
++omrdump_create(struct OMRPortLibrary *portLibrary, char *filename, char *dumpType, void *userData)
++{
++	if (NULL != filename) {
++		strncpy(filename, "system dumps are not supported on iOS", PATH_MAX);
+ 	}
+ 	return 1;
+ }
++#endif /* TARGET_OS_IPHONE */
++/* MB <-- */
+ 
+ int32_t
+ omrdump_startup(struct OMRPortLibrary *portLibrary)

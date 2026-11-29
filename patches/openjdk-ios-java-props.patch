@@ -1,0 +1,42 @@
+Why: iOS has no <objc/objc-runtime.h> and no SCDynamicStore. On iOS, include the objc runtime
+headers directly and skip reading the system proxy settings into http(s).proxyHost and friends
+(the app does networking through URLSession). macOS is unchanged.
+
+--- a/src/java.base/macosx/native/libjava/java_props_macosx.c
++++ b/src/java.base/macosx/native/libjava/java_props_macosx.c
+@@ -26,10 +26,21 @@
+ #include <sys/socket.h>
+ #include <netinet/in.h>
+ #include <arpa/inet.h>
++// MB -->
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++// iOS: no <objc/objc-runtime.h> and no SCDynamicStore (system proxy settings aren't read).
++#include <objc/runtime.h>
++#include <objc/message.h>
++#else
+ #include <objc/objc-runtime.h>
++#endif
++// MB <--
+ 
+ #include <CoreFoundation/CoreFoundation.h>
++#if !TARGET_OS_IPHONE // MB
+ #include <SystemConfiguration/SystemConfiguration.h>
++#endif // MB
+ #include <Foundation/Foundation.h>
+ 
+ #include "java_props_macosx.h"
+@@ -420,6 +431,7 @@
+  */
+ void setProxyProperties(java_props_t *sProps) {
+     if (sProps == NULL) return;
++#if !TARGET_OS_IPHONE // MB
+ 
+     char buf[16];    /* Used for %d of an int - 16 is plenty */
+     CFStringRef
+@@ -491,4 +503,5 @@
+ #undef CHECK_PROXY
+ 
+     CFRelease(dict);
++#endif // !TARGET_OS_IPHONE, MB
+ }
